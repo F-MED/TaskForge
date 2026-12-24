@@ -14,7 +14,7 @@ COPY src src
 COPY --from=web /web/dist dist
 RUN mvn -B -ntp -DskipTests package
 
-FROM eclipse-temurin:17-jre-jammy
+FROM eclipse-temurin:25-jre-jammy
 WORKDIR /srv/taskforge
 COPY --from=build /app/target/taskforge.jar app.jar
 USER 10001:10001
