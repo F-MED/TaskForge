@@ -1,0 +1,103 @@
+x-settings: &settings
+  FORGE_DISTRIBUTED: "true"
+  FORGE_DEMO: "${FORGE_DEMO:-false}"
+  FORGE_LATENCY: "${FORGE_LATENCY:-2200}"
+  SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/taskforge
+  SPRING_DATASOURCE_USERNAME: taskforge
+  SPRING_DATASOURCE_PASSWORD: &password "${FORGE_PASSWORD:?Set FORGE_PASSWORD in the environment}"
+  SPRING_RABBITMQ_HOST: broker
+  SPRING_RABBITMQ_USERNAME: taskforge
+  SPRING_RABBITMQ_PASSWORD: *password
+  SPRING_DATA_REDIS_HOST: redis
+  SPRING_DATA_REDIS_PASSWORD: *password
+
+x-worker-env: &worker-env
+  <<: *settings
+  FORGE_WORKERS: "1"
+  FORGE_DISPATCH: "false"
+  SPRING_SQL_INIT_MODE: never
+  SPRING_MAIN_WEB_APPLICATION_TYPE: none
+
+x-worker: &worker
+  image: taskforge:local
+  pull_policy: never
+  depends_on:
+    api:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: *password
+      POSTGRES_USER: taskforge
+      POSTGRES_DB: taskforge
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "taskforge"]
+      interval: 3s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    environment:
+      REDISCLI_AUTH: *password
+    command: ["redis-server", "--requirepass", *password, "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 30
+
+  broker:
+    image: rabbitmq:4-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: taskforge
+      RABBITMQ_DEFAULT_PASS: *password
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      retries: 30
+
+  api:
+    image: taskforge:local
+    build: .
+    environment:
+      <<: *settings
+      SERVER_ADDRESS: 0.0.0.0
+      FORGE_WORKERS: "0"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bash",
+          "-ec",
+          "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '^HTTP/1.[01] 200' <&3",
+        ]
+      interval: 4s
+      timeout: 4s
+      retries: 30
+
+  alpha:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      FORGE_NODE: alpha
+
+  beta:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      FORGE_NODE: beta
+
+volumes:
+  dbdata: {}
