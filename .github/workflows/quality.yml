@@ -1,0 +1,65 @@
+name: Quality
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * 1"
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm run build
+      - run: npm test
+      - run: mvn -B -ntp clean spotless:check verify
+      - run: python3 tools/report.py >> "$GITHUB_STEP_SUMMARY"
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: coverage-and-tests
+          retention-days: 14
+          path: |
+            coverage
+            target/site/jacoco
+            target/surefire-reports
+            test-results
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FORGE_DEMO: "false"
+      FORGE_LATENCY: "3500"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Generate a disposable Compose password
+        run: |
+          password=$(openssl rand -hex 32)
+          echo "::add-mask::$password"
+          echo "FORGE_PASSWORD=$password" >> "$GITHUB_ENV"
+      - run: docker compose up --build -d --wait --wait-timeout 180
+      - run: python3 tools/cluster_test.py
+      - if: failure()
+        run: docker compose logs --tail 100
+      - if: always()
+        run: docker compose down -v
