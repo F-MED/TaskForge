@@ -7,7 +7,7 @@ COPY public public
 COPY index.html tsconfig.json vite.config.ts ./
 RUN npm run build
 
-FROM maven:3.9-eclipse-temurin-17 AS build
+FROM maven:3.10.2-eclipse-temurin-27 AS build
 WORKDIR /app
 COPY pom.xml .
 COPY src src
